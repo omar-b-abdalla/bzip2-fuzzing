@@ -1,0 +1,11 @@
+# Build outputs
+bzip2_fuzz
+bzip2-cov
+*.o
+*.gcda
+*.gcno
+*.aux
+*.log
+*.out
+*.toc
+.DS_Store

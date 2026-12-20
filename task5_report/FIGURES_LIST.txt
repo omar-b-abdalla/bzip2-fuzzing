@@ -1,0 +1,39 @@
+FIGURES REQUIRED FOR LATEX REPORT
+=====================================
+
+This file lists all figures/images referenced in final_report.tex
+Upload these files to Overleaf in the same directory as the .tex file
+
+SECTION 2: CFG Generation
+-------------------------
+1. uncompressStream_coverage_detailed.png    (1.9 MB) - CFG with 80 nodes showing decompression logic
+2. BZ2_bzWrite_coverage_detailed.png         (1.4 MB) - CFG with 54 nodes showing compression write logic
+3. callgraph_coverage_detailed.png           (1.8 MB) - Complete program call graph with 148 functions
+
+SECTION 3: Fuzzing Campaigns
+----------------------------
+4. Compress.jpeg                             (240 KB) - Compression fuzzing campaign screenshot
+5. Fuzzer 1.jpg                              (118 KB) - Decompression fuzzing screenshot 1
+6. Fuzzer 2.jpg                              (117 KB) - Decompression fuzzing screenshot 2
+7. Fuzzer 3.jpg                              (121 KB) - Decompression fuzzing screenshot 3
+8. Proof of CRC.jpg                          (115 KB) - Crash evidence showing CRC validation error
+
+TOTAL FILES: 8 images
+TOTAL SIZE: ~6.0 MB
+
+FILE LOCATIONS:
+All files are in: task5_report/
+
+VERIFICATION:
+To verify all files exist, run:
+  ls -lh task5_report/*.png task5_report/*.jpg task5_report/*.jpeg
+
+UPLOAD INSTRUCTIONS FOR OVERLEAF:
+1. Create a new project on Overleaf
+2. Upload final_report.tex
+3. Upload all 8 image files listed above
+4. All images should be in the same directory as the .tex file
+5. Compile with pdfLaTeX
+6. The report should compile without errors
+
+NOTE: The images are already correctly named to match the \includegraphics commands in the LaTeX file.

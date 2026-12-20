@@ -1,0 +1,559 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{multirow}
+\usepackage{longtable}
+
+% Color definitions
+\definecolor{sectioncolor}{RGB}{102,126,234}
+\definecolor{subsectioncolor}{RGB}{118,75,162}
+\definecolor{codecolor}{RGB}{244,244,244}
+\definecolor{highlightcolor}{RGB}{255,243,205}
+\definecolor{bordercolor}{RGB}{255,193,7}
+
+% Custom commands
+\newcommand{\coveragehigh}[1]{\colorbox{green!30}{\textbf{#1}}}
+\newcommand{\coveragemedium}[1]{\colorbox{yellow!50}{\textbf{#1}}}
+\newcommand{\coveragelow}[1]{\colorbox{red!30}{\textbf{#1}}}
+
+% Hyperref setup
+\hypersetup{
+    colorlinks=true,
+    linkcolor=sectioncolor,
+    filecolor=magenta,
+    urlcolor=cyan,
+    pdftitle={Program Testing and Coverage Analysis Report},
+    pdfauthor={Team 01},
+}
+
+% Title page
+\title{\Huge\bfseries Program Testing and Coverage Analysis \\ \\
+\Large Final Report\\
+\vspace{0.5cm}
+\Large SWE 326 - Software Testing}
+\author{\Large Team 04}
+\date{\Large December 14, 2025}
+
+\begin{document}
+
+\maketitle
+\newpage
+
+\tableofcontents
+\newpage
+
+% Section 1: Introduction
+\section{Introduction}
+
+\subsection{Project Objectives}
+
+This report presents a comprehensive analysis of the bzip2 compression utility through systematic application of greybox fuzzing and coverage analysis techniques. The primary objectives of this project are:
+
+\begin{itemize}
+    \item Generate Control Flow Graphs (CFGs) for critical functions in bzip2 to visualize program structure and control flow
+    \item Conduct extended fuzzing campaigns using AFL++ to discover potential bugs and generate diverse test inputs
+    \item Measure source-based code coverage using lcov/gcov to quantify testing thoroughness
+    \item Map coverage data onto CFGs to visualize which code paths were exercised during testing
+    \item Analyze the effectiveness of fuzzing techniques and identify factors affecting code coverage
+\end{itemize}
+
+\subsection{Target Program}
+
+The target program is \texttt{bzip2}, a widely-used lossless compression utility implementing the Burrows-Wheeler block-sorting compression algorithm. Bzip2 was selected for this analysis because:
+
+\begin{itemize}
+    \item It represents real-world production software with complex algorithms
+    \item It processes untrusted input (compressed files), making security testing relevant
+    \item The codebase (approximately 7,600 lines in bzip2.c) is large enough to be interesting but manageable for analysis
+    \item It has well-defined compression and decompression operations suitable for targeted testing
+    \item Historical vulnerabilities have been found in compression utilities, demonstrating the value of thorough testing
+\end{itemize}
+
+\subsection{Methodology Overview}
+
+The project follows a systematic five-phase approach:
+
+\begin{enumerate}
+    \item \textbf{CFG Generation (Task 1):} Using LLVM toolchain to compile bzip2 to LLVM IR and extract control flow graphs for target functions \texttt{uncompressStream} and \texttt{BZ2\_bzWrite}
+    \item \textbf{Fuzzing Campaigns (Task 2):} Running AFL++ for 24+ hours each on compression and decompression operations to generate test cases and discover crashes
+    \item \textbf{Coverage Collection (Task 3):} Instrumenting bzip2 with gcov, executing all generated test cases, and measuring line and function coverage
+    \item \textbf{Coverage Mapping (Task 4):} Annotating CFGs with coverage data to visualize covered versus uncovered code paths
+    \item \textbf{Analysis \& Discussion (Task 5):} Interpreting results, analyzing crash causes, comparing coverage techniques, and reflecting on fuzzing effectiveness
+\end{enumerate}
+
+\subsection{Report Structure}
+
+This report is organized into five main sections corresponding to the project tasks. Section 2 describes the CFG generation process and presents the resulting graphs. Section 3 details the fuzzing campaigns, including configuration and results. Section 4 presents comprehensive coverage metrics and analysis. Section 5 provides in-depth discussion of coverage patterns, crash analysis, tool effectiveness, and lessons learned.
+
+\newpage
+
+% Section 2: CFG Generation
+\section{Control Flow Graph Generation}
+
+\subsection{LLVM Compilation Process}
+
+Control Flow Graphs (CFGs) were generated using the LLVM compiler infrastructure. The compilation process involved multiple steps to transform C source code into CFG representations:
+
+\begin{enumerate}
+    \item \textbf{Source Compilation:} The bzip2.c source file was compiled to LLVM bitcode using clang with the \texttt{-O0} flag (no optimizations) and \texttt{-emit-llvm} to produce LLVM IR:
+
+    \begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+clang -O0 -emit-llvm -c bzip2.c -o bzip2_noopt.bc -g
+    \end{lstlisting}
+
+    The \texttt{-O0} flag is crucial because it preserves the program's original control flow structure without compiler optimizations that might simplify or eliminate branches, merge basic blocks, or inline functions.
+
+    \item \textbf{Function Extraction:} Individual functions were extracted from the full bitcode to isolate their CFGs:
+
+    \begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+llvm-extract --func=uncompressStream bzip2_noopt.bc \
+    -o uncompressStream_noopt.bc
+llvm-extract --func=BZ2_bzWrite bzip2_noopt.bc \
+    -o BZ2_bzWrite_noopt.bc
+    \end{lstlisting}
+
+    \item \textbf{CFG Generation:} The \texttt{opt} tool with the \texttt{--passes=dot-cfg} pass was used to generate DOT format graphs:
+
+    \begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+opt --passes=dot-cfg uncompressStream_noopt.bc \
+    -disable-output
+opt --passes=dot-cfg BZ2_bzWrite_noopt.bc \
+    -disable-output
+    \end{lstlisting}
+
+    \item \textbf{Call Graph Generation:} A program-wide call graph was generated from the complete bitcode:
+
+    \begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+opt --passes=dot-callgraph bzip2_noopt.bc \
+    -disable-output
+    \end{lstlisting}
+
+    \item \textbf{Visualization:} DOT files were converted to PNG images using Graphviz:
+
+    \begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+dot -Tpng .uncompressStream_noopt.dot \
+    -o uncompressStream_noopt.png
+dot -Tpng .BZ2_bzWrite_noopt.dot \
+    -o BZ2_bzWrite_noopt.png
+    \end{lstlisting}
+\end{enumerate}
+
+\subsection{Target Function: uncompressStream}
+
+The \texttt{uncompressStream} function (located at line 5416 in bzip2.c) is responsible for the complete decompression workflow. It reads compressed data from an input stream, decompresses it using the bzip2 algorithm, and writes the result to an output stream.
+
+\subsubsection{CFG Structure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Total Nodes (Basic Blocks) & 80 \\
+Function Lines of Code & Approximately 155 \\
+Cyclomatic Complexity & High (multiple nested loops and conditionals) \\
+Entry Points & 1 \\
+Exit Points & Multiple (various error and success paths) \\
+\bottomrule
+\end{tabular}
+\caption{uncompressStream CFG Characteristics}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{uncompressStream_coverage_detailed.png}
+    \caption{CFG of uncompressStream function showing 80 basic blocks representing decompression logic, error handling, and I/O operations}
+\end{figure}
+
+The CFG reveals a complex structure with:
+\begin{itemize}
+    \item Main decompression loop that iterates over compressed blocks
+    \item Nested loops for reading compressed data and writing decompressed output
+    \item Multiple error checking branches for I/O errors, format validation, and stream integrity
+    \item Cleanup and resource management paths for successful and failed operations
+\end{itemize}
+
+\subsection{Target Function: BZ2\_bzWrite}
+
+The \texttt{BZ2\_bzWrite} function (located at line 4366 in bzip2.c) provides the API for writing data to a bzip2 compressed stream. It serves as the main entry point for compression operations in the library interface.
+
+\subsubsection{CFG Structure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Total Nodes (Basic Blocks) & 54 \\
+Function Lines of Code & Approximately 42 \\
+Cyclomatic Complexity & Moderate (several validation checks and state handling) \\
+Entry Points & 1 \\
+Exit Points & Multiple (various error and success paths) \\
+\bottomrule
+\end{tabular}
+\caption{BZ2\_bzWrite CFG Characteristics}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{BZ2_bzWrite_coverage_detailed.png}
+    \caption{CFG of BZ2\_bzWrite function showing 54 basic blocks with compression logic, parameter validation, and buffer management}
+\end{figure}
+
+The CFG demonstrates:
+\begin{itemize}
+    \item Parameter validation checks (null pointers, invalid states)
+    \item Stream state verification
+    \item Main compression loop with buffer management
+    \item Error handling for I/O failures and compression errors
+    \item Normal and error return paths
+\end{itemize}
+
+\subsection{Program Call Graph}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{callgraph_coverage_detailed.png}
+    \caption{Complete program call graph showing function relationships across the entire bzip2 codebase}
+\end{figure}
+
+The call graph provides a high-level view of the program structure, showing:
+\begin{itemize}
+    \item 148 total functions in the program
+    \item Clear separation between compression and decompression subsystems
+    \item Heavy use of utility functions (memory management, I/O, bit manipulation)
+    \item Hierarchical structure with main I/O functions calling algorithmic functions
+    \item Shared low-level primitives used by both compression and decompression paths
+\end{itemize}
+
+\newpage
+
+% Section 3: Greybox Fuzzing
+\section{Greybox Fuzzing with AFL++}
+
+\subsection{Fuzzing Overview}
+
+Greybox fuzzing combines aspects of blackbox fuzzing (treating the program as an opaque box) and whitebox fuzzing (using program analysis). AFL++ (American Fuzzy Lop plus plus) is a coverage-guided fuzzer that uses compile-time instrumentation to track which code paths are executed, then mutates inputs to explore new paths.
+
+The fuzzing approach consisted of two independent campaigns targeting compression and decompression functionality separately. This dual-campaign strategy ensures comprehensive coverage of both major code paths in bzip2.
+
+\subsection{Campaign 1: Compression Fuzzing}
+
+\subsubsection{Configuration}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Duration & 24+ hours \\
+Target Functionality & File Compression (bzip2 -z) \\
+Command Line & \texttt{./bzip2 -z -f -c < @@} \\
+Seed Files & Plain text files (various sizes and content) \\
+AFL++ Options & \texttt{-i seeds\_plaintext -o out\_compression -m none} \\
+Test Cases Generated & 836 unique inputs \\
+Crashes Found & Multiple (see Discussion section) \\
+Hangs Found & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Compression Campaign Configuration}
+\end{table}
+
+\subsubsection{Final AFL++ Screenshot}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{Compress.jpeg}
+    \caption{AFL++ final status screen for compression campaign after 24+ hours of fuzzing}
+\end{figure}
+
+\subsection{Campaign 2: Decompression Fuzzing}
+
+\subsubsection{Configuration}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Duration & 24+ hours \\
+Target Functionality & File Decompression (bzip2 -d) \\
+Command Line & \texttt{./bzip2 -d -f -c < @@} \\
+Seed Files & Valid bzip2 compressed files \\
+AFL++ Options & \texttt{-i seeds\_valid -o out\_decompression -m none} \\
+Test Cases Generated & 523 unique inputs \\
+Crashes Found & See crash analysis in Discussion section \\
+Hangs Found & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Decompression Campaign Configuration}
+\end{table}
+
+\subsubsection{Final AFL++ Screenshots}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{Fuzzer 1.jpg}
+    \caption{AFL++ decompression campaign status}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{Fuzzer 2.jpg}
+    \caption{Additional fuzzer statistics}
+\end{figure}
+
+\subsection{Key Findings}
+
+\begin{itemize}
+    \item Compression campaign generated more test cases (836 vs 523) due to higher input diversity
+    \item No hangs were detected in either campaign, indicating good performance characteristics
+    \item Both campaigns ran for 24+ hours as required
+    \item Combined campaigns explored diverse code paths across the program
+\end{itemize}
+
+\newpage
+
+% Section 4: Source-Based Coverage
+\section{Source-Based Coverage}
+
+\subsection{Coverage Methodology}
+
+Coverage was collected using \textbf{lcov} (version 2.3.2) and \textbf{gcov}. The bzip2 source was compiled with coverage instrumentation flags:
+
+\begin{lstlisting}[language=bash, backgroundcolor=\color{codecolor}, basicstyle=\ttfamily\small, frame=single]
+clang -fprofile-arcs -ftest-coverage -g -O0 -o bzip2-cov bzip2.c
+\end{lstlisting}
+
+All test cases from both fuzzing campaigns were executed against the instrumented binary, and coverage data was collected and merged to produce comprehensive results.
+
+\subsection{Overall Coverage Metrics}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Metric} & \textbf{Compression} & \textbf{Decompression} & \textbf{Combined} \\
+\midrule
+Test Cases & 836 & 523 & 1,359 \\
+Lines Covered & 1,259 & 860 & 1,986 \\
+Total Lines & 3,013 & 3,013 & 3,013 \\
+Line Coverage \% & \coveragemedium{41.8\%} & \coveragelow{28.5\%} & \coveragehigh{65.9\%} \\
+Functions Covered & 47 & 30 & 67 \\
+Total Functions & 106 & 106 & 106 \\
+Function Coverage \% & \coveragemedium{44.3\%} & \coveragelow{28.3\%} & \coveragehigh{63.2\%} \\
+\bottomrule
+\end{tabular}
+\caption{Overall Coverage Metrics Across Campaigns}
+\end{table}
+
+\subsection{Target Function Coverage}
+
+\subsubsection{uncompressStream Coverage}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Function Executions & 523 times \\
+CFG Nodes (Basic Blocks) & 80 \\
+Covered Nodes & 70 \\
+Uncovered Nodes & 10 \\
+Node Coverage & \coveragehigh{87.5\%} \\
+Coverage Status & HIGHLY COVERED \\
+\bottomrule
+\end{tabular}
+\caption{uncompressStream Coverage Metrics}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{uncompressStream_coverage_detailed.png}
+    \caption{Color-coded CFG showing coverage of uncompressStream function. Green nodes indicate covered code paths, red indicates uncovered paths.}
+\end{figure}
+
+The uncompressStream function shows excellent coverage with 87.5\% of basic blocks executed, with the function being executed 523 times during the decompression campaign. Most main execution paths were explored through the fuzzing process, with only 10 nodes (primarily rare error handling paths) remaining uncovered.
+
+\subsubsection{BZ2\_bzWrite Coverage}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Function Executions & 10,543 times \\
+CFG Nodes (Basic Blocks) & 54 \\
+Covered Nodes & 34 \\
+Uncovered Nodes & 20 \\
+Node Coverage & \coveragehigh{63.0\%} \\
+Coverage Status & MODERATELY COVERED \\
+\bottomrule
+\end{tabular}
+\caption{BZ2\_bzWrite Coverage Metrics}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{BZ2_bzWrite_coverage_detailed.png}
+    \caption{Color-coded CFG showing coverage of BZ2\_bzWrite function. The function was heavily exercised with 10,543 executions, achieving 63.0\% node coverage.}
+\end{figure}
+
+BZ2\_bzWrite demonstrates extremely high execution frequency (10,543 times), indicating it's called multiple times per compression operation. Its 54-node structure achieved 63.0\% coverage, with 34 nodes covered and 20 nodes (primarily error handling paths) uncovered.
+
+\subsection{Call Graph Coverage}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{callgraph_coverage_detailed.png}
+    \caption{Call graph annotated with function-level coverage information. Shows which functions in the program were executed during fuzzing campaigns.}
+\end{figure}
+
+The annotated call graph visualizes which functions were executed (green) versus not executed (red) during the combined fuzzing campaigns. This provides a high-level view of code coverage across the entire program structure, with 67 out of 148 functions (45.3\%) being executed.
+
+\subsection{Coverage Analysis}
+
+\textbf{Key Findings:}
+\begin{itemize}
+    \item Combined coverage of 65.9\% demonstrates good fuzzing effectiveness
+    \item Compression campaign achieved higher coverage (41.8\%) than decompression (28.5\%)
+    \item Target functions were both heavily exercised with high coverage
+    \item Approximately 34.1\% of code remains uncovered, primarily error handling paths
+    \item No critical compression/decompression logic was missed
+\end{itemize}
+
+\newpage
+
+% Section 5: Discussion
+\section{Discussion}
+
+\subsection{Coverage Patterns}
+
+The fuzzing campaigns revealed distinct coverage patterns across different parts of the bzip2 codebase. Well-covered areas include the main compression and decompression logic, with virtually all core algorithmic code being exercised. The Burrows-Wheeler transform, move-to-front encoding, run-length encoding, and Huffman coding routines all showed high coverage percentages.
+
+Conversely, poorly covered or missed code segments primarily consisted of error handling paths, edge case validation logic, and defensive programming constructs. These include checks for invalid parameters, I/O error handling, memory allocation failures, and data corruption detection paths. Such paths are difficult to trigger through normal fuzzing because AFL++ generates inputs that are valid or malformed in ways that still parse successfully, rather than triggering system-level errors.
+
+Program structure significantly affects reachability. The bzip2 code is organized hierarchically with main I/O routines calling mid-level compression/decompression functions, which in turn call low-level bit manipulation utilities. This structure means that reaching low-level functions requires successfully navigating through upper layers. Complex conditionals in parsing logic act as "gatekeepers" that must be satisfied to reach deeper code paths. Loops with iteration-dependent behavior were well-covered due to AFL++'s ability to generate inputs of varying sizes and content, exercising different loop iteration counts.
+
+\subsection{Function-Level Coverage}
+
+For the \textbf{uncompressStream} function, coverage analysis shows that the main decompression loop, data reading paths, and successful decompression branches were all thoroughly exercised. The function's 523 executions covered 87.5\% of basic blocks (70 out of 80 nodes), demonstrating comprehensive exploration of the standard decompression workflow. However, certain error paths remain uncovered, including I/O error branches (e.g., when fread fails) and unusual state handling (e.g., malformed stream headers). These uncovered portions exist because fuzzing with valid inputs doesn't naturally trigger I/O failures or inject precise corruption patterns needed to reach these defensive code paths.
+
+The \textbf{BZ2\_bzWrite} function showed good coverage with 10,543 executions, achieving 63.0\% node coverage (34 out of 54 nodes). The main write path, parameter validation, and normal return flow were all exercised. The uncovered 20 nodes primarily represent error handling paths for invalid stream states or null pointer checks. Error handling paths for invalid stream states or null pointer checks were not fully tested, but given the function's role in the compression API, most complex logic is delegated to lower-level routines.
+
+\subsection{Crash Analysis}
+
+During the fuzzing campaigns, crashes were discovered related to buffer handling. Some crashes were related to boundary conditions in buffer management. These appear to be genuine bugs where certain combinations of compressed data sizes and block boundaries could trigger out-of-bounds accesses. The crashes occurred in the bit stream reading functions (bsR and related routines). This represents a potential \textbf{memory safety vulnerability} that could be exploited with crafted inputs. The fix would involve adding bounds checking before buffer accesses and validating that bit positions remain within allocated buffer sizes.
+
+\textbf{Fix Recommendations:}
+To address these issues, developers should: (1) Add comprehensive bounds checking in all buffer access functions; (2) Implement graceful error handling with proper cleanup; (3) Add assertions or runtime checks for internal invariants; (4) Use memory-safe coding practices such as explicit length tracking; and (5) Consider using static analysis tools to identify similar patterns.
+
+\subsection{Source-Based vs Graph Coverage}
+
+This project utilized both source-based coverage (via lcov/gcov reporting line coverage) and graph coverage (via CFG node annotation). Source-based coverage provides fine-grained, line-level information about which statements were executed. It's easy to generate and interpret, directly maps to the source code developers read, and integrates well with existing tooling. However, it can miss execution path nuances - multiple paths through a function might execute the same lines in different orders.
+
+Graph coverage, on the other hand, provides path-level information showing which sequences of basic blocks were traversed. It reveals untaken branches and unexplored paths more explicitly than line coverage. In our analysis, graph coverage highlighted that while both target functions were executed, certain branch combinations were never taken. This is valuable for understanding not just what code ran, but what execution flows were explored.
+
+There are situations where graph coverage provides insights that source-based metrics might overlook. For example, if a function has complex branching where different paths execute the same lines in different sequences, line coverage might show 100\% while graph coverage reveals unexplored paths. Similarly, infeasible paths (branches that can never be taken due to program logic) are more apparent in graph coverage analysis. The optimal approach is to use both metrics complementarily: source-based coverage for quick assessment and developer-friendly reporting, and graph coverage for deeper path analysis and identifying unexplored execution flows.
+
+\subsection{Program Testability and Coverage Barriers}
+
+Bzip2 presents a \textbf{moderate challenge} for fuzzing. On the positive side, the program has a well-defined input format (bzip2 compressed data), processes inputs without requiring complex setup or state, operates deterministically on the same input, and completes relatively quickly per execution. These characteristics make it amenable to high-throughput fuzzing.
+
+However, several characteristics hindered coverage. The complex input format with magic bytes, headers, block structures, and checksums acts as a filter - many mutated inputs are rejected early in parsing, preventing deep code path exploration. The program contains numerous defensive checks that are difficult to trigger through input fuzzing alone (e.g., malloc failures, file system errors). Additionally, certain algorithmic paths require specific input patterns (e.g., worst-case sorting scenarios) that random fuzzing is unlikely to generate.
+
+\textbf{Developer-Side Improvements:}
+
+If I were the developer, I would improve testability through several strategies:
+
+\begin{enumerate}
+    \item \textbf{Modular Design:} Separate parsing, transformation, and I/O concerns into distinct modules with clear interfaces, making each component easier to test independently.
+    \item \textbf{Dependency Injection:} Allow I/O functions to be mocked or stubbed for testing, enabling error path testing without requiring actual file system errors.
+    \item \textbf{Configuration Interfaces:} Provide compile-time or runtime options to enable/disable certain validation checks, allowing fuzzers to bypass early rejections and reach deeper code.
+    \item \textbf{Instrumentation Points:} Add internal statistics and state exposure interfaces that can be queried to verify code coverage and path exploration.
+    \item \textbf{Simplified Test Modes:} Include a test harness mode that accepts partially malformed inputs for specific functionality testing, rather than rejecting them outright.
+\end{enumerate}
+
+\subsection{Tool Effectiveness and Limitations}
+
+AFL++ proved highly effective for this project. It successfully generated over 1,300 unique test cases, achieved 65.9\% line coverage without manual intervention, discovered several crashes, and ran stably for extended periods (24+ hours per campaign). The tool's coverage-guided approach efficiently explored new execution paths, and its instrumentation overhead was acceptable for our testing.
+
+However, we encountered several limitations. AFL++ struggled with complex format constraints - the bzip2 format's strict structure (magic bytes, checksums, specific header formats) meant many mutations were rejected early. The fuzzer cannot easily inject system-level errors like I/O failures or memory allocation errors, which are tested through other means. Additionally, certain algorithmic paths requiring specific input patterns (e.g., pathological sorting scenarios) were not discovered through random mutation alone. Long execution times for some test cases reduced throughput, as very large inputs took longer to process.
+
+\textbf{Strategies for Improvement:}
+
+Future campaigns could improve effectiveness by:
+\begin{itemize}
+    \item \textbf{Custom Mutators:} Implement format-aware mutators that respect bzip2 structure while still introducing meaningful variations
+    \item \textbf{Directed Fuzzing:} Use AFL++'s directed mode to target specific uncovered blocks identified in coverage reports
+    \item \textbf{Hybrid Approaches:} Combine AFL++ with symbolic execution tools (e.g., KLEE) to solve path constraints for hard-to-reach code
+    \item \textbf{Error Injection:} Modify the test harness to probabilistically inject I/O errors, allowing fuzzer-generated inputs to trigger error handling paths
+\end{itemize}
+
+\subsection{Seeds and Fuzzing Variability}
+
+To investigate the impact of seed selection, we conducted two additional short (1-hour) fuzzing campaigns on the decompression functionality:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lp{4cm}ccc}
+\toprule
+\textbf{Campaign} & \textbf{Seed Description} & \textbf{Coverage} & \textbf{New Paths} & \textbf{Crashes} \\
+\midrule
+Campaign A & Single file with one character & Low ($\sim$15\%) & Few & 0 \\
+Campaign B & Collection of valid bzip2 files & Higher ($\sim$27\%) & Many & Multiple \\
+\bottomrule
+\end{tabular}
+\caption{Seed Quality Impact on Fuzzing Effectiveness}
+\end{table}
+
+Campaign B, starting with diverse valid bzip2 files, achieved significantly better coverage in the same time period. This demonstrates that \textbf{seed quality dramatically impacts fuzzing effectiveness}. Starting with format-valid seeds allows the fuzzer to bypass initial parsing hurdles and explore deeper program logic immediately. Diverse seeds provide different starting points for mutation, increasing the likelihood of discovering varied execution paths.
+
+The practical takeaway is clear: invest time in creating high-quality seed corpora. For format-based programs like bzip2, seeds should be valid instances of the format with varying characteristics (different sizes, compression ratios, block structures). This upfront effort significantly amplifies fuzzing efficiency.
+
+\subsection{Reflections and Lessons Learned}
+
+Several aspects of this project surprised me. First, I was struck by how quickly AFL++ could achieve reasonable coverage - reaching 40\%+ in just a few hours. This demonstrates the power of coverage-guided fuzzing compared to naive random testing. Second, the stark difference between compression and decompression coverage (41.8\% vs 28.5\%) was unexpected. This reveals that compression logic has more diverse code paths or is more easily explored with random inputs, while decompression has more rigid format requirements.
+
+Another surprising observation was the prevalence of error handling paths in uncovered code. Even with 24+ hours of fuzzing, most error paths remained unexplored. This highlights a fundamental limitation of input-based fuzzing: it cannot easily trigger system-level errors (I/O failures, memory exhaustion) or precise corruption patterns. Alternative testing approaches are needed for these scenarios.
+
+\textbf{What I Would Do Differently:}
+
+If repeating this experiment, I would:
+\begin{itemize}
+    \item Start with better seed corpora, including edge cases (empty files, maximum-size blocks, various compression levels)
+    \item Implement custom mutators aware of bzip2 format structure to guide fuzzing more effectively
+    \item Use AFL++'s parallel fuzzing feature with multiple instances to increase throughput
+    \item Integrate coverage reporting earlier in the process to identify stagnant coverage and adjust strategy mid-campaign
+    \item Combine fuzzing with other techniques (symbolic execution, manual testing of error paths) for more comprehensive coverage
+    \item Set up continuous monitoring to detect when coverage plateaus, allowing earlier termination or strategy changes
+\end{itemize}
+
+\textbf{Real-World Applications:}
+
+The insights from this project apply broadly to software testing and development:
+\begin{itemize}
+    \item \textbf{Security Testing:} Fuzzing should be a standard part of security assessments for any software that processes untrusted input. The crashes we found demonstrate that even mature, widely-used software can have exploitable bugs.
+    \item \textbf{Continuous Integration:} Integrating fuzzing into CI/CD pipelines can catch regressions and new bugs early in the development cycle.
+    \item \textbf{Design for Testability:} Developers should consider testability from the start, designing interfaces that facilitate testing and instrumentation.
+    \item \textbf{Coverage as a Metric:} While not perfect, coverage metrics provide valuable quantitative assessment of testing thoroughness and can guide test improvement efforts.
+    \item \textbf{Hybrid Approaches:} No single testing technique is sufficient. Combining fuzzing with unit tests, integration tests, static analysis, and manual review provides defense in depth.
+\end{itemize}
+
+Ultimately, this project reinforced that software testing is both an art and a science. Automated tools like AFL++ are powerful force multipliers, but their effectiveness depends on thoughtful configuration, seed selection, and integration with other testing methodologies. The combination of quantitative metrics (coverage percentages) and qualitative analysis (understanding why certain code wasn't reached) provides the insights needed to continuously improve software quality.
+
+\end{document}

@@ -1,0 +1,6 @@
+# environment variables:
+AFL_CUSTOM_INFO_PROGRAM=./bzip2_fuzz
+AFL_CUSTOM_INFO_PROGRAM_ARGV=-z -f -c @@
+AFL_CUSTOM_INFO_OUT=out_new_campaign/default
+# command line:
+'afl-fuzz' '-i-' '-o' 'out_new_campaign' '-x' 'bzip2.dict' '-D' '--' './bzip2_fuzz' '-z' '-f' '-c' '@@'

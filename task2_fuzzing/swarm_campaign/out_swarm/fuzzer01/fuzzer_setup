@@ -1,0 +1,6 @@
+# environment variables:
+AFL_CUSTOM_INFO_PROGRAM=./bzip2_fuzz
+AFL_CUSTOM_INFO_PROGRAM_ARGV=-d -f -c @@
+AFL_CUSTOM_INFO_OUT=out_swarm/fuzzer01
+# command line:
+'afl-fuzz' '-i' 'seeds_valid' '-o' 'out_swarm' '-x' 'bzip2.dict' '-D' '-M' 'fuzzer01' '-m' 'none' '--' './bzip2_fuzz' '-d' '-f' '-c' '@@'
