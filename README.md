@@ -2,6 +2,8 @@
 
 SWE 326 (Software Testing) course project, KFUPM, fall 2025 (term 251). A team project by three students; this repository is Omar Abdalla's copy of the team's work.
 
+The course's project description is in [`docs/project-handout.pdf`](docs/project-handout.pdf).
+
 We took `bzip2.c`, the single-file version of the bzip2 compressor, and asked how much of it a greybox fuzzer actually reaches, and why the rest stays dark. The work runs in five steps: control-flow graphs, two AFL++ campaigns, source coverage with gcov and lcov, mapping that coverage back onto the graphs, and a written analysis. The full write-up is [`SWE326Report.pdf`](SWE326Report.pdf).
 
 ## Results
